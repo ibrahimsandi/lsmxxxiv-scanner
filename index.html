@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scanner QR - LSM XXXIV</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px; min-height: 100vh;
+      font-family: Arial, sans-serif; color: #1f2a44; background: #f4f6fb;
+    }
+    .wrap {
+      max-width: 620px; margin: 30px auto; padding: 24px;
+      background: white; border: 1px solid #e2e7f0; border-radius: 16px;
+      box-shadow: 0 8px 28px #172b4d12;
+    }
+    h1 { margin: 0 0 8px; color: #142a6b; font-size: 24px; }
+    p { color: #68758c; line-height: 1.5; }
+    button, select {
+      border: 0; border-radius: 8px; padding: 11px 15px;
+      font-size: 14px; cursor: pointer; margin: 4px 4px 4px 0;
+    }
+    button { color: white; background: #2446a8; font-weight: 700; }
+    button.secondary { background: #e9edf5; color: #33415c; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    select { border: 1px solid #d9e0ec; background: white; max-width: 100%; }
+    #reader {
+      width: 100%; margin: 18px 0; min-height: 80px; overflow: hidden;
+      border: 2px dashed #c9d4ea; border-radius: 12px; background: #f8faff;
+    }
+    #status {
+      padding: 13px 15px; border-radius: 9px; background: #f1f4fa;
+      color: #48546a; overflow-wrap: anywhere;
+    }
+    #status.ok { background: #e6f7ee; color: #168653; }
+    #status.err { background: #fdeded; color: #bd3030; }
+    .hint { font-size: 12px; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <h1>Scanner QR LSM XXXIV</h1>
+    <p>Arahkan kamera ke QR peserta. Hasil pemindaian akan dikirim ke tab dashboard admin untuk divalidasi.</p>
+
+    <label for="camera"><b>Pilih kamera:</b></label><br>
+    <select id="camera" aria-label="Pilih kamera"></select>
+    <div style="margin-top:12px">
+      <button id="start" onclick="startScanner()">Mulai Kamera</button>
+      <button class="secondary" id="stop" onclick="stopScanner()" disabled>Stop</button>
+    </div>
+
+    <div id="reader"></div>
+    <div id="status" role="status">Tekan “Mulai Kamera” dan izinkan akses kamera pada browser.</div>
+    <p class="hint">Pastikan halaman ini dibuka melalui HTTPS. Jika akses kamera gagal, tutup tab ini dan gunakan fitur Foto QR di dashboard.</p>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const parentOrigin = params.get("parentOrigin") || "";
+    const nonce = params.get("nonce") || "";
+    let scanner = null;
+    let sending = false;
+    let lastDecodedText = "";
+    let lastDecodedAt = 0;
+
+    const $ = id => document.getElementById(id);
+
+    function status(message, type) {
+      $("status").textContent = message;
+      $("status").className = type || "";
+    }
+
+    function validSetup() {
+      if (!parentOrigin || !nonce) {
+        status("Parameter sesi tidak lengkap. Tutup tab ini dan buka scanner dari dashboard admin.", "err");
+        $("start").disabled = true;
+        return false;
+      }
+
+      try {
+        const parsed = new URL(parentOrigin);
+        if (parsed.protocol !== "https:" && parsed.hostname !== "localhost") {
+          throw new Error("Origin induk harus HTTPS.");
+        }
+      } catch (e) {
+        status("Alamat dashboard tidak valid. Buka scanner melalui tombol di dashboard.", "err");
+        $("start").disabled = true;
+        return false;
+      }
+
+      if (!window.opener) {
+        status("Tab dashboard tidak terhubung. Jangan membuka halaman scanner secara langsung; buka dari dashboard admin.", "err");
+        $("start").disabled = true;
+        return false;
+      }
+
+      return true;
+    }
+
+    async function loadCameras() {
+      const cameras = await Html5Qrcode.getCameras();
+      $("camera").textContent = "";
+
+      cameras.forEach((camera, index) => {
+        $("camera").add(new Option(camera.label || ("Kamera " + (index + 1)), camera.id));
+      });
+
+      const back = cameras.find(c => /back|rear|environment|belakang/i.test(c.label || ""));
+      if (back) $("camera").value = back.id;
+
+      if (!cameras.length) throw new Error("Kamera tidak ditemukan.");
+    }
+
+    async function startScanner() {
+      if (!validSetup() || scanner) return;
+
+      $("start").disabled = true;
+      try {
+        await loadCameras();
+        scanner = new Html5Qrcode("reader");
+
+        const qrbox = (width, height) => {
+          const size = Math.floor(Math.min(width, height) * 0.72);
+          return { width: size, height: size };
+        };
+
+        await scanner.start(
+          $("camera").value,
+          { fps: 10, qrbox: qrbox },
+          onDecoded,
+          () => {}
+        );
+
+        $("stop").disabled = false;
+        status("Kamera aktif. Arahkan QR peserta ke dalam kotak pemindaian.");
+      } catch (error) {
+        scanner = null;
+        $("start").disabled = false;
+        status("Kamera gagal dibuka: " + (error && error.message ? error.message : error) +
+          ". Periksa izin kamera dan pastikan halaman menggunakan HTTPS.", "err");
+      }
+    }
+
+    async function onDecoded(decodedText) {
+      const qr = String(decodedText || "").trim();
+      const now = Date.now();
+      if (!qr || sending) return;
+
+      // Abaikan frame berulang dari QR yang sama selama 5 detik.
+      if (qr === lastDecodedText && now - lastDecodedAt < 5000) return;
+
+      sending = true;
+      lastDecodedText = qr;
+      lastDecodedAt = now;
+      try {
+        if (!window.opener || window.opener.closed) {
+          status("Tab dashboard tidak ditemukan. Buka kembali dashboard dan ulangi pemindaian.", "err");
+          return;
+        }
+        window.opener.postMessage({
+          type: "LSM_QR_RESULT",
+          nonce: nonce,
+          qr: qr
+        }, parentOrigin);
+        status("QR terkirim ke dashboard. Arahkan QR peserta berikutnya ke kamera.", "ok");
+      } catch (error) {
+        status("Gagal mengirim hasil QR: " + error, "err");
+      } finally {
+        // Jeda singkat untuk menghindari callback berulang pada frame yang sama.
+        setTimeout(() => { sending = false; }, 700);
+      }
+    }
+
+    async function stopScanner() {
+      if (!scanner) return;
+      const current = scanner;
+      scanner = null;
+      try { await current.stop(); } catch (e) {}
+      try { current.clear(); } catch (e) {}
+      sending = false;
+      lastDecodedText = "";
+      lastDecodedAt = 0;
+      $("stop").disabled = true;
+      $("start").disabled = false;
+      status("Scanner dihentikan. Tekan Mulai Kamera untuk memindai kembali.");
+    }
+
+    $("camera").addEventListener("change", async () => {
+      if (!scanner) return;
+      await stopScanner();
+      await startScanner();
+    });
+
+    validSetup();
+    // Lepaskan kamera ketika tab scanner ditutup.
+    window.addEventListener("beforeunload", () => {
+      if (scanner) { try { scanner.stop(); } catch (e) {} }
+    });
+  </script>
+</body>
+</html>
