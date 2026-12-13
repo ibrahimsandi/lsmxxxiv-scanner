@@ -136,35 +136,38 @@
     // 4. MENERIMA HASIL VALIDASI DARI DASHBOARD
     // ==========================================
 
-    window.addEventListener("message", function(event) {
+// ==========================================
+// 4. MENERIMA HASIL VALIDASI DARI DASHBOARD
+// ==========================================
 
-      if (event.origin !== parentOrigin) return;
-      if (event.source !== window.opener) return;
+  window.addEventListener("message", function(event) {
 
-      const data = event.data;
+  // Pastikan pesan berasal dari Dashboard.
+    if (event.origin !== parentOrigin) return;
 
-      if (!data || data.type !== "LSM_QR_ACK") return;
-      if (data.nonce !== nonce) return;
-      if (!scanMenunggu) return;
-      if (data.scanId !== scanMenunggu) return;
+  // Pastikan pesan berasal dari jendela Dashboard.
+    if (event.source !== window.opener) return;
 
-      // ACK sudah diterima.
-      scanMenunggu = null;
-      sending = false;
+    const data = event.data;
 
-      if (data.ok) {
-        status(
-          data.pesan || "Presensi berhasil.",
-          "ok"
-        );
-      } else {
-        status(
-          data.pesan || "QR tidak valid.",
-          "err"
-        );
-      }
+  // Scanner hanya menerima pesan ACK.
+    if (!data || data.type !== "LSM_QR_ACK") return;
 
-    });
+    if (data.nonce !== nonce) return;
+    if (!scanMenunggu) return;
+    if (data.scanId !== scanMenunggu) return;
+
+  // Balasan validasi sudah diterima.
+    scanMenunggu = null;
+    sending = false;
+
+    if (data.ok) {
+      status(data.pesan || "Presensi berhasil dicatat.", "ok");
+    } else {
+      status(data.pesan || "Presensi gagal divalidasi.", "err");
+    }
+
+  });
 
     // ==========================================
     // 5. MEMUAT DAFTAR KAMERA
