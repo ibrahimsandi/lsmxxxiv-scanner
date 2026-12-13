@@ -60,7 +60,30 @@
     const params = new URLSearchParams(location.search);
     const parentOrigin = params.get("parentOrigin") || "";
     const nonce = params.get("nonce") || "";
+    let scanMenunggu = null;
+    // Menerima hasil validasi dari Dashboard Admin.
+    window.addEventListener("message", function(event) {
+      if (event.origin !== parentOrigin) return;
+      if (event.source !== window.opener) return;
+      const data = event.data;
+      if (!data || data.type !== "LSM_QR_ACK") return;
+      if (data.nonce !== nonce) return;
+      if (!scanMenunggu) return;
+      if (data.scanId !== scanMenunggu) return;
+
+      scanMenunggu = null;
+      sending = false;
+
+      if (data.ok) {
+        statusText.textContent = data.pesan || "Presensi berhasil.";
+        statusText.style.color = "green";
+      } else {
+        statusText.textContent = data.pesan || "QR tidak valid.";
+        statusText.style.color = "red";
+      }
+    });
     let scanner = null;
+    let scanMenunggu = null;
     let sending = false;
     let lastDecodedText = "";
     let lastDecodedAt = 0;
@@ -71,7 +94,27 @@
       $("status").textContent = message;
       $("status").className = type || "";
     }
+    // Menerima hasil validasi dari Dashboard Admin.
+    window.addEventListener("message", function(event) {
+      if (event.origin !== parentOrigin) return;
+      if (event.source !== window.opener) return;
 
+      const data = event.data;
+
+      if (!data || data.type !== "LSM_QR_ACK") return;
+      if (data.nonce !== nonce) return;
+      if (!scanMenunggu || data.scanId !== scanMenunggu) return;
+
+      scanMenunggu = null;
+      sending = false;
+
+      if (data.ok) {
+        status(data.pesan || "Presensi berhasil.", "ok");
+      } else {
+        status(data.pesan || "QR tidak valid.", "err");
+      }
+    });
+    
     function validSetup() {
       if (!parentOrigin || !nonce) {
         status("Parameter sesi tidak lengkap. Tutup tab ini dan buka scanner dari dashboard admin.", "err");
@@ -147,30 +190,32 @@
       const qr = String(decodedText || "").trim();
       const now = Date.now();
       if (!qr || sending) return;
-
       // Abaikan frame berulang dari QR yang sama selama 5 detik.
-      if (qr === lastDecodedText && now - lastDecodedAt < 5000) return;
-
+      if (qr === lastDecodedText && now - lastDecodedAt < 2500) return;
+      if (!window.opener || window.opener.closed) {
+        status("Tab dashboard tidak ditemukan. Buka kembali dashboard.", "err");
+        return;
+      }
       sending = true;
       lastDecodedText = qr;
       lastDecodedAt = now;
       try {
-        if (!window.opener || window.opener.closed) {
-          status("Tab dashboard tidak ditemukan. Buka kembali dashboard dan ulangi pemindaian.", "err");
-          return;
-        }
+        const scanId = crypto.randomUUID();
+        scanMenunggu = scanId;
+        
         window.opener.postMessage({
           type: "LSM_QR_RESULT",
           nonce: nonce,
+          scanId: scanId,
           qr: qr
         }, parentOrigin);
-        status("QR terkirim ke dashboard. Arahkan QR peserta berikutnya ke kamera.", "ok");
+        // Jangan set sending = false dengan setTimeout.
+        // Tunggu sampai Dashboard mengirim LSM_QR_ACK.
+        status("QR terkirim ke dashboard. Menunggu hasil validasi dashboard...", "ok");
       } catch (error) {
-        status("Gagal mengirim hasil QR: " + error, "err");
-      } finally {
-        // Jeda singkat untuk menghindari callback berulang pada frame yang sama.
-        setTimeout(() => { sending = false; }, 700);
-      }
+        sending = false;
+        scanMenunggu = null;
+        status("Gagal mengirim hasil QR: " + error.message, "err");
     }
 
     async function stopScanner() {
