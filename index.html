@@ -170,21 +170,20 @@
     // 5. MEMUAT DAFTAR KAMERA
     // ==========================================
 
-    async function loadCameras() {
-
+   
+  async function loadCameras() {
+    try {
       const cameras = await Html5Qrcode.getCameras();
 
       $("camera").textContent = "";
 
       cameras.forEach((camera, index) => {
-
         $("camera").add(
           new Option(
             camera.label || ("Kamera " + (index + 1)),
             camera.id
           )
         );
-
       });
 
       const back = cameras.find(c =>
@@ -195,40 +194,73 @@
         $("camera").value = back.id;
       }
 
-      if (!cameras.length) {
-        throw new Error("Kamera tidak ditemukan.");
+    } catch (error) {
+      console.warn("Tidak dapat memuat daftar kamera:", error);
+    }
+  }
+
+  async function startScanner() {
+    if (!validSetup() || scanner) return;
+
+    $("start").disabled = true;
+
+    try {
+      scanner = new Html5Qrcode("reader");
+
+      const qrbox = (width, height) => {
+        const size = Math.floor(Math.min(width, height) * 0.72);
+        return { width: size, height: size };
+      };
+
+      const config = {
+        fps: 10,
+        qrbox: qrbox
+      };
+
+      // Gunakan kamera yang dipilih jika tersedia.
+      // Jika belum tersedia, gunakan kamera belakang.
+      const cameraConfig = $("camera").value
+        ? { deviceId: { exact: $("camera").value } }
+        : { facingMode: "environment" };
+
+      await scanner.start(
+        cameraConfig,
+        config,
+        onDecoded,
+        () => {}
+      );
+  
+      $("stop").disabled = false;
+  
+      status(
+        "Kamera aktif. Arahkan QR peserta ke dalam kotak pemindaian."
+      );
+
+      // Memuat pilihan kamera setelah kamera berhasil aktif.
+      await loadCameras();
+
+    } catch (error) {
+      console.error("Kesalahan membuka kamera:", error);
+
+      if (scanner) {
+        try {
+          await scanner.clear();
+        } catch (e) {}
       }
 
+      scanner = null;
+
+      $("start").disabled = false;
+      $("stop").disabled = true;
+
+      status(
+        "Kamera gagal dibuka: " +
+        (error.message || error) +
+        ". Periksa izin kamera browser.",
+        "err"
+      );
     }
-
-    // ==========================================
-    // 6. MEMULAI KAMERA
-    // ==========================================
-
-    async function startScanner() {
-
-      if (!validSetup() || scanner) return;
-
-      $("start").disabled = true;
-
-      try {
-
-        await loadCameras();
-
-        scanner = new Html5Qrcode("reader");
-
-        const qrbox = (width, height) => {
-
-          const size = Math.floor(
-            Math.min(width, height) * 0.72
-          );
-
-          return {
-            width: size,
-            height: size
-          };
-
-        };
+  }
 
         await scanner.start(
 
