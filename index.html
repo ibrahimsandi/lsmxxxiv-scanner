@@ -261,46 +261,6 @@
       );
     }
   }
-
-        await scanner.start(
-
-          $("camera").value,
-
-          {
-            fps: 10,
-            qrbox: qrbox
-          },
-
-          onDecoded,
-
-          () => {}
-
-        );
-
-        $("stop").disabled = false;
-
-        status(
-          "Kamera aktif. Arahkan QR peserta ke dalam kotak pemindaian."
-        );
-  
-      } catch (error) {
-  
-        scanner = null;
-  
-        $("start").disabled = false;
-  
-        status(
-          "Kamera gagal dibuka: " +
-          (error && error.message ? error.message : error) +
-          ". Periksa izin kamera dan pastikan halaman menggunakan HTTPS.",
-          "err"
-        );
-  
-        console.error("Scanner error:", error);
-  
-    }
-  
-    }
   
     // ==========================================
     // 7. MEMPROSES QR YANG TERBACA
@@ -356,7 +316,7 @@
           "QR terkirim. Menunggu hasil validasi Dashboard..."
         );
 
-    } catch (error) {
+      } catch (error) {
   
         sending = false;
         scanMenunggu = null;
