@@ -139,25 +139,40 @@
 // ==========================================
 // 4. MENERIMA HASIL VALIDASI DARI DASHBOARD
 // ==========================================
-
   window.addEventListener("message", function(event) {
+    console.log("[SCANNER] Pesan masuk:", {
+      origin: event.origin,
+      expectedOrigin: parentOrigin,
+      sourceSama: event.source === window.opener,
+      data: event.data,
+      scanMenunggu: scanMenunggu
+    });
+  
+    if (event.origin !== parentOrigin) {
+      console.warn("[SCANNER] Origin tidak cocok.");
+      return;
+    }
 
-  // Pastikan pesan berasal dari Dashboard.
-    if (event.origin !== parentOrigin) return;
-
-  // Pastikan pesan berasal dari jendela Dashboard.
-    if (event.source !== window.opener) return;
+    if (event.source !== window.opener) {
+      console.warn("[SCANNER] Sumber pesan bukan Dashboard.");
+      return;
+    }
 
     const data = event.data;
 
-  // Scanner hanya menerima pesan ACK.
     if (!data || data.type !== "LSM_QR_ACK") return;
+    if (data.nonce !== nonce) {
+      console.warn("[SCANNER] Nonce tidak cocok.");
+      return;
+    }
 
-    if (data.nonce !== nonce) return;
-    if (!scanMenunggu) return;
-    if (data.scanId !== scanMenunggu) return;
+    if (!scanMenunggu || data.scanId !== scanMenunggu) {
+      console.warn("[SCANNER] Scan ID tidak cocok.");
+      return;
+    }
 
-  // Balasan validasi sudah diterima.
+    console.log("[SCANNER] ACK diterima:", data);
+
     scanMenunggu = null;
     sending = false;
 
@@ -166,9 +181,8 @@
     } else {
       status(data.pesan || "Presensi gagal divalidasi.", "err");
     }
-
   });
-
+  
     // ==========================================
     // 5. MEMUAT DAFTAR KAMERA
     // ==========================================
