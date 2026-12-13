@@ -189,7 +189,7 @@
         return false;
       }
 
-      $("start").disabled = false;
+      $("start").disabled = true;
       status("Halaman Scanner siap. Memeriksa komunikasi dengan Dashboard...", "warn");
       kirimKeDashboard({ type: "LSM_SCANNER_READY", nonce: nonce });
       clearTimeout(readyTimer);
@@ -222,7 +222,8 @@
       if (data.type === "LSM_SCANNER_READY_ACK") {
         dashboardConnected = true;
         clearTimeout(readyTimer);
-        status("Terhubung dengan Dashboard. Tekan Mulai Kamera.", "ok");
+        $("start").disabled = false;
+        status("Terhubung dengan Dashboard. Tekan Mulai Kamera dan izinkan akses kamera browser.", "ok");
         return;
       }
 
@@ -285,7 +286,15 @@
     // 6. MENJALANKAN DAN MENGHENTIKAN KAMERA
     // =====================================================
     async function startScanner() {
-      if (!validSetup() || scanner) return;
+      if (embeddedMode) {
+        status("Kamera tidak dapat dijalankan di dalam iframe. Buka Scanner melalui tombol Dashboard agar terbuka di tab terpisah.", "err");
+        return;
+      }
+      if (scanner) return;
+      if (!dashboardConnected) {
+        status("Belum terhubung ke Dashboard. Tunggu konfirmasi koneksi sebelum membuka kamera.", "warn");
+        return;
+      }
       if (!window.Html5Qrcode) {
         status("Library pemindai QR belum dimuat. Periksa koneksi internet.", "err");
         return;
@@ -318,7 +327,15 @@
         $("start").disabled = false;
         $("stop").disabled = true;
         $("refreshCamera").disabled = false;
-        status("Kamera gagal dibuka: " + (error.message || error) + ". Periksa izin kamera browser.", "err");
+        let detail = error && error.message ? error.message : String(error);
+        if (error && error.name === "NotAllowedError") {
+          detail = "Browser menolak izin kamera. Klik ikon gembok/pengaturan situs di address bar GitHub Pages, ubah Kamera menjadi Izinkan, lalu muat ulang tab Scanner.";
+        } else if (error && error.name === "NotFoundError") {
+          detail = "Kamera tidak ditemukan. Periksa apakah perangkat memiliki kamera yang aktif.";
+        } else if (error && error.name === "NotReadableError") {
+          detail = "Kamera sedang digunakan aplikasi/tab lain atau tidak dapat diakses sistem. Tutup aplikasi kamera lain lalu coba lagi.";
+        }
+        status("Kamera gagal dibuka: " + detail, "err");
       }
     }
 
