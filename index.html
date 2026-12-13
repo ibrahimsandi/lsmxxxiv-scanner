@@ -3,419 +3,381 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142a6b">
   <title>Scanner QR - LSM XXXIV</title>
   <style>
     * { box-sizing: border-box; }
     body {
-      margin: 0; padding: 24px; min-height: 100vh;
-      font-family: Arial, sans-serif; color: #1f2a44; background: #f4f6fb;
+      margin: 0;
+      padding: 20px;
+      min-height: 100vh;
+      font-family: Arial, sans-serif;
+      color: #1f2a44;
+      background: #f4f6fb;
     }
     .wrap {
-      max-width: 620px; margin: 30px auto; padding: 24px;
-      background: white; border: 1px solid #e2e7f0; border-radius: 16px;
+      width: 100%;
+      max-width: 620px;
+      margin: 24px auto;
+      padding: 24px;
+      background: #fff;
+      border: 1px solid #e2e7f0;
+      border-radius: 16px;
       box-shadow: 0 8px 28px #172b4d12;
     }
     h1 { margin: 0 0 8px; color: #142a6b; font-size: 24px; }
-    p { color: #68758c; line-height: 1.5; }
+    p { color: #68758c; line-height: 1.55; }
     button, select {
-      border: 0; border-radius: 8px; padding: 11px 15px;
-      font-size: 14px; cursor: pointer; margin: 4px 4px 4px 0;
+      border: 0;
+      border-radius: 8px;
+      padding: 11px 15px;
+      font-size: 14px;
+      cursor: pointer;
+      margin: 4px 4px 4px 0;
     }
-    button { color: white; background: #2446a8; font-weight: 700; }
+    button { color: #fff; background: #2446a8; font-weight: 700; }
     button.secondary { background: #e9edf5; color: #33415c; }
     button:disabled { opacity: .5; cursor: not-allowed; }
-    select { border: 1px solid #d9e0ec; background: white; max-width: 100%; }
+    select {
+      border: 1px solid #d9e0ec;
+      background: #fff;
+      max-width: 100%;
+      min-width: min(100%, 250px);
+    }
     #reader {
-      width: 100%; margin: 18px 0; min-height: 80px; overflow: hidden;
-      border: 2px dashed #c9d4ea; border-radius: 12px; background: #f8faff;
+      width: 100%;
+      margin: 18px 0;
+      min-height: 90px;
+      overflow: hidden;
+      border: 2px dashed #c9d4ea;
+      border-radius: 12px;
+      background: #f8faff;
     }
     #status {
-      padding: 13px 15px; border-radius: 9px; background: #f1f4fa;
-      color: #48546a; overflow-wrap: anywhere;
+      padding: 13px 15px;
+      border-radius: 9px;
+      background: #f1f4fa;
+      color: #48546a;
+      overflow-wrap: anywhere;
+      line-height: 1.5;
     }
     #status.ok { background: #e6f7ee; color: #168653; }
     #status.err { background: #fdeded; color: #bd3030; }
+    #status.warn { background: #fff4dc; color: #9a6410; }
     .hint { font-size: 12px; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   </style>
 </head>
 <body>
   <main class="wrap">
     <h1>Scanner QR LSM XXXIV</h1>
-    <p>Arahkan kamera ke QR peserta. Hasil pemindaian akan dikirim ke tab dashboard admin untuk divalidasi.</p>
+    <p>Arahkan kamera ke QR peserta. Hasil pemindaian dikirim ke tab Dashboard Admin untuk divalidasi melalui Google Apps Script.</p>
 
-    <label for="camera"><b>Pilih kamera:</b></label><br>
-    <select id="camera" aria-label="Pilih kamera"></select>
+    <label for="camera"><b>Pilih kamera:</b></label>
+    <div class="row">
+      <select id="camera" aria-label="Pilih kamera"></select>
+      <button id="refreshCamera" class="secondary" type="button" onclick="loadCameras()">Muat kamera</button>
+    </div>
+
     <div style="margin-top:12px">
-      <button id="start" onclick="startScanner()">Mulai Kamera</button>
-      <button class="secondary" id="stop" onclick="stopScanner()" disabled>Stop</button>
+      <button id="start" type="button" onclick="startScanner()">Mulai Kamera</button>
+      <button class="secondary" id="stop" type="button" onclick="stopScanner()" disabled>Stop</button>
     </div>
 
     <div id="reader"></div>
-    <div id="status" role="status">Tekan “Mulai Kamera” dan izinkan akses kamera pada browser.</div>
-    <p class="hint">Pastikan halaman ini dibuka melalui HTTPS. Jika akses kamera gagal, tutup tab ini dan gunakan fitur Foto QR di dashboard.</p>
+    <div id="status" role="status" aria-live="polite">Memeriksa koneksi ke Dashboard...</div>
+    <p class="hint">Halaman harus dibuka melalui HTTPS dari tombol Scanner di Dashboard. Jika kamera tidak dapat digunakan, gunakan fitur Foto QR di Dashboard.</p>
   </main>
-
 
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script>
-    // ==========================================
-    // 1. KONFIGURASI DAN VARIABEL
-    // ==========================================
-
+    // =====================================================
+    // 1. KONFIGURASI SESI DASHBOARD
+    // =====================================================
     const params = new URLSearchParams(location.search);
-    const parentOrigin = params.get("parentOrigin") || "";
+    const parentOriginParam = params.get("parentOrigin") || "";
     const nonce = params.get("nonce") || "";
 
+    let parentOrigin = "";
     let scanner = null;
-    let scanMenunggu = null;
     let sending = false;
-
+    let scanMenunggu = null;
+    let ackTimer = null;
     let lastDecodedText = "";
     let lastDecodedAt = 0;
 
+    // Bila Dashboard tidak mengirim ACK, Scanner tidak akan terkunci selamanya.
+    // Nilai ini bukan batas waktu proses Apps Script; hanya batas menunggu balasan.
+    const ACK_TIMEOUT_MS = 30000;
     const $ = id => document.getElementById(id);
 
-    // ==========================================
-    // 2. FUNGSI STATUS
-    // ==========================================
-
+    // =====================================================
+    // 2. STATUS DAN PEMBUAT ID
+    // =====================================================
     function status(message, type) {
       $("status").textContent = message;
       $("status").className = type || "";
     }
 
-    // ==========================================
-    // 3. VALIDASI KONEKSI DASHBOARD
-    // ==========================================
+    function buatId() {
+      if (window.crypto && typeof crypto.randomUUID === "function") {
+        return crypto.randomUUID();
+      }
+      if (window.crypto && typeof crypto.getRandomValues === "function") {
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+      }
+      throw new Error("Browser tidak mendukung pembuatan ID sesi yang aman.");
+    }
 
+    // =====================================================
+    // 3. VALIDASI KONEKSI KE DASHBOARD
+    // =====================================================
     function validSetup() {
-      if (!parentOrigin || !nonce) {
-        status(
-          "Parameter sesi tidak lengkap. Tutup tab ini dan buka Scanner dari Dashboard Admin.",
-          "err"
-        );
-
+      if (!parentOriginParam || !nonce) {
+        status("Parameter sesi tidak lengkap. Tutup tab ini dan buka Scanner dari Dashboard Admin.", "err");
         $("start").disabled = true;
         return false;
       }
 
       try {
-        const parsed = new URL(parentOrigin);
+        const parsed = new URL(parentOriginParam);
+        const aman = parsed.protocol === "https:" ||
+          (parsed.protocol === "http:" && parsed.hostname === "localhost");
 
-        if (
-          parsed.protocol !== "https:" &&
-          parsed.hostname !== "localhost"
-        ) {
-          throw new Error("Origin induk harus HTTPS.");
+        if (!aman || parsed.origin !== parentOriginParam) {
+          throw new Error("Origin Dashboard tidak valid.");
         }
-
-      } catch (e) {
-        status(
-          "Alamat Dashboard tidak valid. Buka Scanner melalui Dashboard Admin.",
-          "err"
-        );
-
-        $("start").disabled = true;
-        return false;
-      }  
-
-      if (!window.opener || window.opener.closed) {
-        status(
-          "Tab Dashboard tidak terhubung. Buka Scanner melalui Dashboard Admin.",
-          "err"
-        );
-
+        parentOrigin = parsed.origin;
+      } catch (error) {
+        status("Alamat Dashboard tidak valid. Buka Scanner melalui tombol di Dashboard Admin.", "err");
         $("start").disabled = true;
         return false;
       }
 
+      if (!window.opener || window.opener.closed) {
+        status("Tab Dashboard tidak terhubung. Tutup Scanner lalu buka kembali dari Dashboard Admin.", "err");
+        $("start").disabled = true;
+        return false;
+      }
+
+      if (!window.isSecureContext) {
+        status("Kamera membutuhkan halaman HTTPS atau localhost.", "err");
+        $("start").disabled = true;
+        return false;
+      }
+
+      $("start").disabled = false;
+      status("Terhubung dengan sesi Dashboard. Tekan Mulai Kamera.", "ok");
       return true;
     }
 
-    // ==========================================
-    // 4. MENERIMA HASIL VALIDASI DARI DASHBOARD
-    // ==========================================
-
-// ==========================================
-// 4. MENERIMA HASIL VALIDASI DARI DASHBOARD
-// ==========================================
-  window.addEventListener("message", function(event) {
-    console.log("[SCANNER] Pesan masuk:", {
-      origin: event.origin,
-      expectedOrigin: parentOrigin,
-      sourceSama: event.source === window.opener,
-      data: event.data,
-      scanMenunggu: scanMenunggu
-    });
-  
-    if (event.origin !== parentOrigin) {
-      console.warn("[SCANNER] Origin tidak cocok.");
-      return;
-    }
-
-    if (event.source !== window.opener) {
-      console.warn("[SCANNER] Sumber pesan bukan Dashboard.");
-      return;
-    }
-
-    const data = event.data;
-
-    if (!data || data.type !== "LSM_QR_ACK") return;
-    if (data.nonce !== nonce) {
-      console.warn("[SCANNER] Nonce tidak cocok.");
-      return;
-    }
-
-    if (!scanMenunggu || data.scanId !== scanMenunggu) {
-      console.warn("[SCANNER] Scan ID tidak cocok.");
-      return;
-    }
-
-    console.log("[SCANNER] ACK diterima:", data);
-
-    scanMenunggu = null;
-    sending = false;
-
-    if (data.ok) {
-      status(data.pesan || "Presensi berhasil dicatat.", "ok");
-    } else {
-      status(data.pesan || "Presensi gagal divalidasi.", "err");
-    }
-  });
-  
-    // ==========================================
-    // 5. MEMUAT DAFTAR KAMERA
-    // ==========================================
-
-   
-  async function loadCameras() {
-    try {
-      const cameras = await Html5Qrcode.getCameras();
-
-      $("camera").textContent = "";
-
-      cameras.forEach((camera, index) => {
-        $("camera").add(
-          new Option(
-            camera.label || ("Kamera " + (index + 1)),
-            camera.id
-          )
-        );
+    // =====================================================
+    // 4. MENERIMA ACK / HASIL VALIDASI DARI DASHBOARD
+    // =====================================================
+    window.addEventListener("message", function(event) {
+      console.log("[SCANNER] Pesan masuk:", {
+        origin: event.origin,
+        expectedOrigin: parentOrigin,
+        sourceSama: event.source === window.opener,
+        data: event.data,
+        scanMenunggu: scanMenunggu
       });
 
-      const back = cameras.find(c =>
-        /back|rear|environment|belakang/i.test(c.label || "")
-      );
+      // Pemeriksaan origin, sumber jendela, nonce, dan scanId tetap dipertahankan.
+      if (event.origin !== parentOrigin) return;
+      if (event.source !== window.opener) return;
 
-      if (back) {
-        $("camera").value = back.id;
+      const data = event.data;
+      if (!data || data.type !== "LSM_QR_ACK") return;
+      if (data.nonce !== nonce) return;
+      if (!scanMenunggu || data.scanId !== scanMenunggu) {
+        console.warn("[SCANNER] ACK lama/tidak sesuai scan yang sedang ditunggu.");
+        return;
       }
 
-    } catch (error) {
-      console.warn("Tidak dapat memuat daftar kamera:", error);
+      console.log("[SCANNER] ACK diterima:", data);
+      clearTimeout(ackTimer);
+      ackTimer = null;
+      scanMenunggu = null;
+      sending = false;
+
+      if (data.ok) {
+        status(data.pesan || "Validasi selesai. Silakan pindai QR berikutnya.", "ok");
+      } else {
+        status(data.pesan || "QR ditolak atau gagal divalidasi. Silakan periksa Dashboard.", "err");
+      }
+    });
+
+    // =====================================================
+    // 5. MEMUAT DAFTAR KAMERA
+    // =====================================================
+    async function loadCameras() {
+      if (!window.Html5Qrcode) {
+        status("Library pemindai QR belum berhasil dimuat. Periksa koneksi internet lalu muat ulang halaman.", "err");
+        return;
+      }
+
+      try {
+        const cameras = await Html5Qrcode.getCameras();
+        const select = $("camera");
+        const pilihanSebelumnya = select.value;
+        select.textContent = "";
+
+        cameras.forEach((camera, index) => {
+          select.add(new Option(camera.label || ("Kamera " + (index + 1)), camera.id));
+        });
+
+        const masihAda = cameras.some(camera => camera.id === pilihanSebelumnya);
+        const belakang = cameras.find(camera => /back|rear|environment|belakang/i.test(camera.label || ""));
+        if (masihAda) select.value = pilihanSebelumnya;
+        else if (belakang) select.value = belakang.id;
+
+        if (!cameras.length) status("Tidak ada kamera yang terdeteksi. Periksa izin kamera browser.", "err");
+      } catch (error) {
+        console.warn("Tidak dapat memuat daftar kamera:", error);
+        status("Daftar kamera belum dapat dimuat. Tekan Mulai Kamera dan izinkan akses kamera.", "warn");
+      }
     }
-  }
 
-  async function startScanner() {
-    if (!validSetup() || scanner) return;
+    // =====================================================
+    // 6. MENJALANKAN DAN MENGHENTIKAN KAMERA
+    // =====================================================
+    async function startScanner() {
+      if (!validSetup() || scanner) return;
+      if (!window.Html5Qrcode) {
+        status("Library pemindai QR belum dimuat. Periksa koneksi internet.", "err");
+        return;
+      }
 
-    $("start").disabled = true;
+      $("start").disabled = true;
+      $("refreshCamera").disabled = true;
 
-    try {
-      scanner = new Html5Qrcode("reader");
+      try {
+        scanner = new Html5Qrcode("reader");
+        const qrbox = (width, height) => {
+          const size = Math.floor(Math.min(width, height) * 0.72);
+          return { width: size, height: size };
+        };
+        const config = { fps: 10, qrbox: qrbox };
+        const cameraConfig = $("camera").value
+          ? { deviceId: { exact: $("camera").value } }
+          : { facingMode: "environment" };
 
-      const qrbox = (width, height) => {
-        const size = Math.floor(Math.min(width, height) * 0.72);
-        return { width: size, height: size };
-      };
+        await scanner.start(cameraConfig, config, onDecoded, () => {});
+        $("stop").disabled = false;
+        status("Kamera aktif. Arahkan QR peserta ke dalam kotak pemindaian.", "ok");
+        await loadCameras();
+      } catch (error) {
+        console.error("Kesalahan membuka kamera:", error);
+        if (scanner) {
+          try { await scanner.clear(); } catch (e) {}
+        }
+        scanner = null;
+        $("start").disabled = false;
+        $("stop").disabled = true;
+        $("refreshCamera").disabled = false;
+        status("Kamera gagal dibuka: " + (error.message || error) + ". Periksa izin kamera browser.", "err");
+      }
+    }
 
-      const config = {
-        fps: 10,
-        qrbox: qrbox
-      };
-
-      // Gunakan kamera yang dipilih jika tersedia.
-      // Jika belum tersedia, gunakan kamera belakang.
-      const cameraConfig = $("camera").value
-        ? { deviceId: { exact: $("camera").value } }
-        : { facingMode: "environment" };
-
-      await scanner.start(
-        cameraConfig,
-        config,
-        onDecoded,
-        () => {}
-      );
-  
-      $("stop").disabled = false;
-  
-      status(
-        "Kamera aktif. Arahkan QR peserta ke dalam kotak pemindaian."
-      );
-
-      // Memuat pilihan kamera setelah kamera berhasil aktif.
-      await loadCameras();
-
-    } catch (error) {
-      console.error("Kesalahan membuka kamera:", error);
-
+    async function stopScanner() {
       if (scanner) {
-        try {
-          await scanner.clear();
-        } catch (e) {}
+        const current = scanner;
+        scanner = null;
+        try { await current.stop(); } catch (error) { console.warn("Stop camera:", error); }
+        try { await current.clear(); } catch (error) { console.warn("Clear camera:", error); }
       }
 
-      scanner = null;
-
-      $("start").disabled = false;
       $("stop").disabled = true;
+      $("start").disabled = !parentOrigin || !nonce || !window.opener || window.opener.closed;
+      $("refreshCamera").disabled = false;
 
-      status(
-        "Kamera gagal dibuka: " +
-        (error.message || error) +
-        ". Periksa izin kamera browser.",
-        "err"
-      );
+      // Jangan menghapus scanMenunggu di sini. Proses validasi yang sudah terkirim
+      // tetap mungkin selesai dan ACK-nya masih perlu diterima.
+      if (sending) {
+        status("Kamera dihentikan. Masih menunggu hasil validasi QR sebelumnya.", "warn");
+      } else {
+        status("Scanner dihentikan. Tekan Mulai Kamera untuk memindai kembali.");
+      }
     }
-  }
-  
-    // ==========================================
-    // 7. MEMPROSES QR YANG TERBACA
-    // ==========================================
-  
+
+    // =====================================================
+    // 7. MENGIRIM QR KE DASHBOARD
+    // =====================================================
     async function onDecoded(decodedText) {
-  
       const qr = String(decodedText || "").trim();
       const now = Date.now();
-  
       if (!qr || sending) return;
-  
-      // Mencegah callback berulang dari frame QR yang sama.
-      if (
-        qr === lastDecodedText &&
-        now - lastDecodedAt < 2500
-      ) {
-        return;
-      }
-  
+
+      // html5-qrcode dapat membaca QR yang sama berkali-kali dalam beberapa frame.
+      if (qr === lastDecodedText && now - lastDecodedAt < 2500) return;
+
       if (!window.opener || window.opener.closed) {
-  
-        status(
-          "Tab Dashboard tidak ditemukan. Buka kembali Dashboard Admin.",
-          "err"
-        );
-  
+        status("Tab Dashboard tidak ditemukan. Tutup Scanner dan buka kembali dari Dashboard Admin.", "err");
         return;
-  
       }
-  
-      sending = true;
-  
-      lastDecodedText = qr;
-      lastDecodedAt = now;
-  
+
+      let scanId;
       try {
-  
-        const scanId = crypto.randomUUID();
-  
+        scanId = buatId();
+        sending = true;
         scanMenunggu = scanId;
+        lastDecodedText = qr;
+        lastDecodedAt = now;
 
+        status("QR terdeteksi. Mengirim data ke Dashboard...", "warn");
         window.opener.postMessage({
-
           type: "LSM_QR_RESULT",
           nonce: nonce,
           scanId: scanId,
           qr: qr
-
         }, parentOrigin);
 
-        status(
-          "QR terkirim. Menunggu hasil validasi Dashboard..."
-        );
+        status("QR terkirim. Menunggu hasil validasi Dashboard...", "warn");
+
+        clearTimeout(ackTimer);
+        ackTimer = setTimeout(() => {
+          if (scanMenunggu !== scanId) return;
+          scanMenunggu = null;
+          sending = false;
+          ackTimer = null;
+          status(
+            "Belum menerima balasan dari Dashboard selama 30 detik. Status QR belum dapat dipastikan. Periksa Dashboard terlebih dahulu sebelum memindai ulang QR yang sama.",
+            "err"
+          );
+        }, ACK_TIMEOUT_MS);
 
       } catch (error) {
-  
+        clearTimeout(ackTimer);
+        ackTimer = null;
         sending = false;
         scanMenunggu = null;
-
-        status(
-          "Gagal mengirim QR: " + error.message,
-          "err"
-        );
-
+        status("Gagal mengirim QR ke Dashboard: " + (error.message || error), "err");
       }
-
     }
 
-    // ==========================================
-    // 8. MENGHENTIKAN KAMERA
-    // ==========================================
-
-    async function stopScanner() {
-
-      if (!scanner) return;
-
-      const current = scanner;
-
-      scanner = null;
-
-      try {
-        await current.stop();
-      } catch (e) {
-        console.warn("Stop camera:", e);
-      }
-
-      try {
-        current.clear();
-      } catch (e) {
-        console.warn("Clear camera:", e);
-      }
-
-      sending = false;
-      scanMenunggu = null;
-
-      lastDecodedText = "";
-      lastDecodedAt = 0;
-
-      $("stop").disabled = true;
-      $("start").disabled = false;
-
-      status(
-        "Scanner dihentikan. Tekan Mulai Kamera untuk memindai kembali."
-      );
-
-    }
-
-    // ==========================================
-    // 9. MENGGANTI KAMERA
-    // ==========================================
-
+    // =====================================================
+    // 8. MENGGANTI KAMERA
+    // =====================================================
     $("camera").addEventListener("change", async () => {
-
       if (!scanner) return;
-
       await stopScanner();
       await startScanner();
-
     });
 
-    // ==========================================
-    // 10. KETIKA HALAMAN DIBUKA
-    // ==========================================
-
+    // =====================================================
+    // 9. INISIALISASI DAN PEMBERSIHAN
+    // =====================================================
     validSetup();
 
-    // Lepaskan kamera ketika tab ditutup.
     window.addEventListener("beforeunload", () => {
-
+      clearTimeout(ackTimer);
       if (scanner) {
-        try {
-          scanner.stop();
-        } catch (e) {}
+        try { scanner.stop(); } catch (error) {}
       }
-
     });
-
   </script>
 </body>
 </html>
