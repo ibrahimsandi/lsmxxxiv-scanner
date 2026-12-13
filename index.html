@@ -97,8 +97,12 @@
     const params = new URLSearchParams(location.search);
     const parentOriginParam = params.get("parentOrigin") || "";
     const nonce = params.get("nonce") || "";
+    // Prioritas komunikasi: iframe (window.parent). Popup lama tetap didukung sebagai fallback.
+    const embeddedMode = window.parent !== window;
 
     let parentOrigin = "";
+    let dashboardConnected = false;
+    let readyTimer = null;
     let scanner = null;
     let sending = false;
     let scanMenunggu = null;
@@ -110,6 +114,23 @@
     // Nilai ini bukan batas waktu proses Apps Script; hanya batas menunggu balasan.
     const ACK_TIMEOUT_MS = 30000;
     const $ = id => document.getElementById(id);
+
+    function dashboardTarget() {
+      return embeddedMode ? window.parent : window.opener;
+    }
+
+    function dashboardSourceAvailable() {
+      const target = dashboardTarget();
+      if (!target) return false;
+      if (!embeddedMode && target.closed) return false;
+      return true;
+    }
+
+    function kirimKeDashboard(data) {
+      const target = dashboardTarget();
+      if (!dashboardSourceAvailable()) throw new Error("Halaman Dashboard tidak terhubung.");
+      target.postMessage(data, parentOrigin);
+    }
 
     // =====================================================
     // 2. STATUS DAN PEMBUAT ID
@@ -156,8 +177,8 @@
         return false;
       }
 
-      if (!window.opener || window.opener.closed) {
-        status("Tab Dashboard tidak terhubung. Tutup Scanner lalu buka kembali dari Dashboard Admin.", "err");
+      if (!dashboardSourceAvailable()) {
+        status("Dashboard tidak terhubung. Buka Scanner dari menu Scanner QR di Dashboard Admin.", "err");
         $("start").disabled = true;
         return false;
       }
@@ -169,7 +190,14 @@
       }
 
       $("start").disabled = false;
-      status("Terhubung dengan sesi Dashboard. Tekan Mulai Kamera.", "ok");
+      status("Halaman Scanner siap. Memeriksa komunikasi dengan Dashboard...", "warn");
+      kirimKeDashboard({ type: "LSM_SCANNER_READY", nonce: nonce });
+      clearTimeout(readyTimer);
+      readyTimer = setTimeout(() => {
+        if (!dashboardConnected) {
+          status("Scanner terbuka, tetapi Dashboard belum mengonfirmasi koneksi. Periksa apakah Scanner dibuka dari menu Dashboard.", "err");
+        }
+      }, 8000);
       return true;
     }
 
@@ -180,18 +208,30 @@
       console.log("[SCANNER] Pesan masuk:", {
         origin: event.origin,
         expectedOrigin: parentOrigin,
-        sourceSama: event.source === window.opener,
+        sourceSama: event.source === dashboardTarget(),
         data: event.data,
         scanMenunggu: scanMenunggu
       });
 
-      // Pemeriksaan origin, sumber jendela, nonce, dan scanId tetap dipertahankan.
       if (event.origin !== parentOrigin) return;
-      if (event.source !== window.opener) return;
+      if (event.source !== dashboardTarget()) return;
 
       const data = event.data;
-      if (!data || data.type !== "LSM_QR_ACK") return;
-      if (data.nonce !== nonce) return;
+      if (!data || data.nonce !== nonce) return;
+
+      if (data.type === "LSM_SCANNER_READY_ACK") {
+        dashboardConnected = true;
+        clearTimeout(readyTimer);
+        status("Terhubung dengan Dashboard. Tekan Mulai Kamera.", "ok");
+        return;
+      }
+
+      if (data.type === "LSM_SCANNER_STOP") {
+        stopScanner();
+        return;
+      }
+
+      if (data.type !== "LSM_QR_ACK") return;
       if (!scanMenunggu || data.scanId !== scanMenunggu) {
         console.warn("[SCANNER] ACK lama/tidak sesuai scan yang sedang ditunggu.");
         return;
@@ -291,7 +331,7 @@
       }
 
       $("stop").disabled = true;
-      $("start").disabled = !parentOrigin || !nonce || !window.opener || window.opener.closed;
+      $("start").disabled = !parentOrigin || !nonce || !dashboardSourceAvailable();
       $("refreshCamera").disabled = false;
 
       // Jangan menghapus scanMenunggu di sini. Proses validasi yang sudah terkirim
@@ -314,8 +354,8 @@
       // html5-qrcode dapat membaca QR yang sama berkali-kali dalam beberapa frame.
       if (qr === lastDecodedText && now - lastDecodedAt < 2500) return;
 
-      if (!window.opener || window.opener.closed) {
-        status("Tab Dashboard tidak ditemukan. Tutup Scanner dan buka kembali dari Dashboard Admin.", "err");
+      if (!dashboardSourceAvailable()) {
+        status("Dashboard tidak terhubung. Buka kembali Scanner dari Dashboard Admin.", "err");
         return;
       }
 
@@ -328,12 +368,12 @@
         lastDecodedAt = now;
 
         status("QR terdeteksi. Mengirim data ke Dashboard...", "warn");
-        window.opener.postMessage({
+        kirimKeDashboard({
           type: "LSM_QR_RESULT",
           nonce: nonce,
           scanId: scanId,
           qr: qr
-        }, parentOrigin);
+        });
 
         status("QR terkirim. Menunggu hasil validasi Dashboard...", "warn");
 
