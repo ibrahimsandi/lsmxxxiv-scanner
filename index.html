@@ -223,7 +223,8 @@
         dashboardConnected = true;
         clearTimeout(readyTimer);
         $("start").disabled = false;
-        status("Terhubung dengan Dashboard. Tekan Mulai Kamera dan izinkan akses kamera browser.", "ok");
+        status("Terhubung dengan Dashboard. Pilih kamera (jika tersedia), lalu tekan Mulai Kamera.", "ok");
+        loadCameras();
         return;
       }
 
@@ -254,31 +255,49 @@
     // =====================================================
     // 5. MEMUAT DAFTAR KAMERA
     // =====================================================
+    function perangkatMobile() {
+      return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    }
+
+    function isiDaftarKamera(cameras) {
+      const select = $("camera");
+      const pilihanSebelumnya = select.value;
+      select.textContent = "";
+
+      cameras.forEach((camera, index) => {
+        select.add(new Option(camera.label || ("Kamera " + (index + 1)), camera.id));
+      });
+
+      const masihAda = cameras.some(camera => camera.id === pilihanSebelumnya);
+      const polaBelakang = /back|rear|environment|belakang|world/i;
+      const kameraBelakang = cameras.find(camera => polaBelakang.test(camera.label || ""));
+      const pilihanAwal = perangkatMobile() ? (kameraBelakang || cameras[0]) : cameras[0];
+
+      if (masihAda) select.value = pilihanSebelumnya;
+      else if (pilihanAwal) select.value = pilihanAwal.id;
+    }
+
     async function loadCameras() {
       if (!window.Html5Qrcode) {
         status("Library pemindai QR belum berhasil dimuat. Periksa koneksi internet lalu muat ulang halaman.", "err");
-        return;
+        return [];
       }
 
       try {
         const cameras = await Html5Qrcode.getCameras();
-        const select = $("camera");
-        const pilihanSebelumnya = select.value;
-        select.textContent = "";
+        isiDaftarKamera(cameras);
 
-        cameras.forEach((camera, index) => {
-          select.add(new Option(camera.label || ("Kamera " + (index + 1)), camera.id));
-        });
-
-        const masihAda = cameras.some(camera => camera.id === pilihanSebelumnya);
-        const belakang = cameras.find(camera => /back|rear|environment|belakang/i.test(camera.label || ""));
-        if (masihAda) select.value = pilihanSebelumnya;
-        else if (belakang) select.value = belakang.id;
-
-        if (!cameras.length) status("Tidak ada kamera yang terdeteksi. Periksa izin kamera browser.", "err");
+        if (!cameras.length) {
+          status("Belum ada kamera yang terdeteksi. Tekan Mulai Kamera untuk meminta izin atau periksa pengaturan kamera browser.", "warn");
+        } else {
+          status(cameras.length + " kamera terdeteksi. Pilih kamera yang sesuai, lalu tekan Mulai Kamera.", "ok");
+        }
+        return cameras;
       } catch (error) {
         console.warn("Tidak dapat memuat daftar kamera:", error);
-        status("Daftar kamera belum dapat dimuat. Tekan Mulai Kamera dan izinkan akses kamera.", "warn");
+        status("Daftar kamera belum dapat dibaca. Tekan Mulai Kamera dan izinkan akses kamera.", "warn");
+        return [];
       }
     }
 
@@ -303,20 +322,59 @@
       $("start").disabled = true;
       $("refreshCamera").disabled = true;
 
-      try {
-        scanner = new Html5Qrcode("reader");
-        const qrbox = (width, height) => {
-          const size = Math.floor(Math.min(width, height) * 0.72);
-          return { width: size, height: size };
-        };
-        const config = { fps: 10, qrbox: qrbox };
-        const cameraConfig = $("camera").value
-          ? { deviceId: { exact: $("camera").value } }
-          : { facingMode: "environment" };
+      const qrbox = (width, height) => {
+        const size = Math.floor(Math.min(width, height) * 0.72);
+        return { width: size, height: size };
+      };
+      const config = { fps: 12, qrbox: qrbox, aspectRatio: 1.333 };
 
-        await scanner.start(cameraConfig, config, onDecoded, () => {});
+      try {
+        // Isi pilihan kamera saat tombol mulai ditekan. Sebelumnya daftar kamera
+        // hanya dimuat setelah kamera berhasil berjalan, sehingga dropdown laptop
+        // sering kosong dan kode selalu meminta facingMode "environment".
+        let cameras = [];
+        try {
+          cameras = await Html5Qrcode.getCameras();
+          if (cameras.length) isiDaftarKamera(cameras);
+        } catch (cameraListError) {
+          console.warn("Enumerasi kamera gagal; akan mencoba facingMode:", cameraListError);
+        }
+
+        let cameraId = $("camera").value;
+        let cameraConfig;
+
+        if (cameraId) {
+          cameraConfig = { deviceId: { exact: cameraId } };
+        } else {
+          cameraConfig = { facingMode: perangkatMobile() ? "environment" : "user" };
+        }
+
+        scanner = new Html5Qrcode("reader");
+
+        try {
+          await scanner.start(cameraConfig, config, onDecoded, () => {});
+        } catch (firstError) {
+          // Jika facingMode tidak cocok dengan webcam laptop, coba kamera
+          // pertama yang dikembalikan browser sebagai fallback.
+          const kameraFallback = cameras.find(camera => camera.id);
+          if (cameraId || !kameraFallback) throw firstError;
+
+          try { await scanner.clear(); } catch (clearError) {}
+          scanner = new Html5Qrcode("reader");
+          await scanner.start(
+            { deviceId: { exact: kameraFallback.id } },
+            config,
+            onDecoded,
+            () => {}
+          );
+          $("camera").value = kameraFallback.id;
+        }
+
         $("stop").disabled = false;
-        status("Kamera aktif. Arahkan QR peserta ke dalam kotak pemindaian.", "ok");
+        $("refreshCamera").disabled = false;
+        status("Kamera aktif. Arahkan QR ke kotak pemindaian; pilih kamera lain bila QR belum terbaca.", "ok");
+
+        // Setelah izin diberikan, browser biasanya menampilkan nama kamera.
         await loadCameras();
       } catch (error) {
         console.error("Kesalahan membuka kamera:", error);
@@ -329,11 +387,13 @@
         $("refreshCamera").disabled = false;
         let detail = error && error.message ? error.message : String(error);
         if (error && error.name === "NotAllowedError") {
-          detail = "Browser menolak izin kamera. Klik ikon gembok/pengaturan situs di address bar GitHub Pages, ubah Kamera menjadi Izinkan, lalu muat ulang tab Scanner.";
+          detail = "Browser menolak izin kamera. Atur izin Kamera menjadi Allow/Izinkan untuk github.io, lalu muat ulang tab Scanner.";
         } else if (error && error.name === "NotFoundError") {
-          detail = "Kamera tidak ditemukan. Periksa apakah perangkat memiliki kamera yang aktif.";
+          detail = "Kamera tidak ditemukan. Periksa apakah webcam terpasang dan terdeteksi sistem.";
         } else if (error && error.name === "NotReadableError") {
-          detail = "Kamera sedang digunakan aplikasi/tab lain atau tidak dapat diakses sistem. Tutup aplikasi kamera lain lalu coba lagi.";
+          detail = "Kamera sedang digunakan aplikasi lain (misalnya Zoom, Meet, Teams, atau aplikasi Camera). Tutup aplikasi tersebut lalu coba lagi.";
+        } else if (error && error.name === "OverconstrainedError") {
+          detail = "Pilihan kamera tidak cocok. Tekan Muat kamera, pilih webcam lain, lalu coba kembali.";
         }
         status("Kamera gagal dibuka: " + detail, "err");
       }
